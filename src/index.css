@@ -1,0 +1,92 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  
+  /* Dark Theme (Default) */
+  --bg-primary: #1c1f21;
+  --bg-secondary: #2d3236;
+  --bg-tertiary: #32383c;
+  --bg-card: #2d3236;
+  --border-primary: #3a4146;
+  --border-secondary: #32383c;
+  --text-primary: #f4f5f5;
+  --text-secondary: #e1e3e5;
+  --text-muted: #9ba4a9;
+  --accent-blue: #3b82f6;
+  --accent-green: #22c55e;
+  --accent-red: #ef4444;
+  --accent-orange: #f97316;
+  --accent-yellow: #eab308;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  
+  /* Light Theme */
+  --bg-primary: #ffffff;
+  --bg-secondary: #f1f5f9;
+  --bg-tertiary: #e2e8f0;
+  --bg-card: #f8fafc;
+  --border-primary: #cbd5e1;
+  --border-secondary: #e2e8f0;
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --accent-blue: #2563eb;
+  --accent-green: #16a34a;
+  --accent-red: #dc2626;
+  --accent-orange: #ea580c;
+  --accent-yellow: #ca8a04;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+.react-flow__background {
+  background-color: var(--bg-primary);
+}
+
+.react-flow__handle {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--border-primary);
+  background-color: var(--text-muted);
+}
+
+.react-flow__handle:hover {
+  background-color: var(--text-secondary);
+  border-color: var(--text-muted);
+}
+
+.react-flow__edge-path {
+  stroke: var(--text-muted);
+  stroke-width: 2.5;
+}
+
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--text-secondary);
+}
+
+/* Industrial Grid Pattern */
+.industrial-grid {
+  background-size: 40px 40px;
+  background-image:
+    linear-gradient(to right, var(--border-primary) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--border-primary) 1px, transparent 1px);
+}
+
+/* Theme Transition */
+* {
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
