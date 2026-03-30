@@ -4,6 +4,12 @@ import { WireData } from '../../types/electrical';
 
 interface CustomWireEdgeProps extends EdgeProps<any> {
   data: WireData;
+  sourceX: number;
+  sourceY: number;
+  targetX: number;
+  targetY: number;
+  sourcePosition: any;
+  targetPosition: any;
 }
 
 const CustomWireEdge = ({
@@ -17,6 +23,7 @@ const CustomWireEdge = ({
   markerEnd,
   data,
   selected,
+  id,
 }: CustomWireEdgeProps) => {
   // Use smooth step path for orthogonal routing (only horizontal and vertical)
   const [edgePath] = getSmoothStepPath({
@@ -31,6 +38,20 @@ const CustomWireEdge = ({
 
   const wireData = data as WireData;
   const isOverheating = wireData?.isOverheating;
+  
+  // Determină tipul de highlight bazat pe eroare
+  const getHighlightColor = () => {
+    if (isOverheating) return '#FF0000'; // Roșu - temperatură
+    if (wireData?.errorType === 'SHORT_CIRCUIT') return '#FF0000'; // Roșu - scurtcircuit
+    if (wireData?.errorType === 'OVERLOAD') return '#FF6600'; // Portocaliu - suprasarcină
+    if (wireData?.errorType === 'MISSING_PE') return '#FFFF00'; // Galben - lipsă PE
+    if (wireData?.errorType === 'WRONG_SECTION') return '#FFA500'; // Portocaliu - secțiune greșită
+    if (wireData?.errorType === 'INVALID_CONNECTION') return '#FF0000'; // Roșu - conexiune invalidă
+    return null;
+  };
+
+  const highlightColor = getHighlightColor();
+  const isHighlighted = wireData?.isHighlighted || highlightColor !== null;
 
   // Standard wire colors according to IEC 60446
   const colorMap: Record<string, { stroke: string; dash?: string }> = {
@@ -47,6 +68,12 @@ const CustomWireEdge = ({
   const wireColor = colorMap[wireData?.type || 'L1']?.stroke || '#8B4513';
   const strokeWidth = Math.max(3, (wireData?.section || 1.5) * 1.5);
 
+  // Calculate offset for parallel wires (to show multiple wires separately)
+  const wireOffset = 4; // pixels offset between parallel wires
+  const offsetIndex = parseInt(id?.split('-').pop() || '0') % 5; // Use ID to create consistent offset
+  const offsetX = offsetIndex * wireOffset;
+  const offsetY = offsetIndex * wireOffset;
+
   return (
     <>
       {/* Define PE stripe pattern */}
@@ -57,18 +84,39 @@ const CustomWireEdge = ({
         </pattern>
       </defs>
       
+      {/* Wire shadow/outline for better visibility */}
+      <BaseEdge
+        path={edgePath}
+        style={{
+          stroke: 'rgba(0,0,0,0.3)',
+          strokeWidth: strokeWidth + 4,
+          opacity: 0.3,
+        }}
+      />
+      
       {/* Main wire path */}
       <BaseEdge
         path={edgePath}
         markerEnd={markerEnd}
         style={{
           ...style,
-          stroke: isOverheating ? '#FF0000' : wireColor,
+          stroke: highlightColor || (isOverheating ? '#FF0000' : wireColor),
           strokeWidth,
           strokeLinecap: 'round',
           strokeLinejoin: 'miter',
-          filter: isOverheating ? 'drop-shadow(0 0 5px #FF0000)' : 'none',
-          transition: 'stroke 0.3s, stroke-width 0.3s',
+          filter: isHighlighted ? `drop-shadow(0 0 6px ${highlightColor || '#FF0000'})` : isOverheating ? 'drop-shadow(0 0 5px #FF0000)' : 'none',
+          transition: 'stroke 0.3s, stroke-width 0.3s, filter 0.3s',
+        }}
+      />
+      
+      {/* Highlight line for multi-wire visibility */}
+      <BaseEdge
+        path={edgePath}
+        style={{
+          stroke: 'rgba(255,255,255,0.4)',
+          strokeWidth: strokeWidth * 0.3,
+          opacity: 0.6,
+          transform: `translate(${offsetX}px, ${offsetY}px)`,
         }}
       />
       
@@ -85,13 +133,13 @@ const CustomWireEdge = ({
         />
       )}
       
-      {/* Overheating warning glow */}
-      {isOverheating && (
+      {/* Overheating or error warning glow */}
+      {(isOverheating || isHighlighted) && (
         <BaseEdge
           path={edgePath}
           style={{
-            stroke: '#FF0000',
-            strokeWidth: strokeWidth + 4,
+            stroke: highlightColor || '#FF0000',
+            strokeWidth: strokeWidth + 6,
             opacity: 0.3,
             filter: 'blur(4px)',
             pointerEvents: 'none',

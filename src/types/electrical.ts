@@ -16,6 +16,7 @@ export type ComponentType =
   | 'fuse-holder'
   | 'surge-arrester'
   | 'thermal-relay'
+  | 'afdd'
   // Switching Devices
   | 'contactor'
   | 'motor-starter'
@@ -34,6 +35,17 @@ export type ComponentType =
   | 'no-contact'
   | 'nc-contact'
   | 'coil'
+  // Installation Components
+  | 'socket'
+  | 'light-switch'
+  | 'switch'
+  | 'comutator'
+  | 'buton-sonerie'
+  | 'junction-box'
+  | 'electrical-panel'
+  | 'neutral-bar'
+  | 'phase-bar'
+  | 'ground-bar'
   // Timing & Logic
   | 'time-relay'
   | 'on-delay-timer'
@@ -63,8 +75,22 @@ export type ComponentType =
   // Special
   | 'terminal'
   | 'ground'
-  | 'neutral-bar'
-  | 'phase-bar';
+  | 'lighting-point';
+
+// Tipuri de handle-uri electrice pentru validare strictă
+export type ElectricalHandle = 
+  | 'L1' | 'L2' | 'L3'  // Faze
+  | 'L'                 // Fază monofazică
+  | 'N'                 // Neutru
+  | 'PE'                // Protecție (împământare)
+  | 'DC+' | 'DC-'       // DC
+  | 'A1' | 'A2'         // Bobine contactoare
+  | 'NO' | 'NC'         // Contacte uscate
+  | 'T1' | 'T2' | 'T3'  // Ieșiri motor
+  | 'U' | 'V' | 'W'     // Terminale motor trifazat
+  | 'L-in' | 'L-out'    // Generic L
+  | 'N-in' | 'N-out'    // Generic N
+  | 'PE-in' | 'PE-out'; // Generic PE
 
 export type WireType = 'L1' | 'L2' | 'L3' | 'N' | 'PE' | 'DC+' | 'DC-' | 'SIGNAL';
 export type WireMaterial = 'Copper' | 'Aluminum';
@@ -85,11 +111,19 @@ export interface WireData {
   temperature?: number; // °C
   ambientTemperature?: number; // °C
   
+  // === PROPRIETĂȚI PENTRU VALIDARE ȘI HIGHLIGHT ===
+  // Tipul de eroare pe conductor
+  errorType?: 'OVERLOAD' | 'SHORT_CIRCUIT' | 'MISSING_PE' | 'WRONG_SECTION' | 'INVALID_CONNECTION';
+  // Este conductorul highlight-at în canvas
+  isHighlighted?: boolean;
+  // Mesaj de eroare asociat
+  errorMessage?: string;
+  
   // Index signature for ReactFlow compatibility
   [key: string]: any;
 }
 
-export type ErrorType = 
+export type ErrorType =
   | 'SHORT_CIRCUIT'
   | 'OVERLOAD'
   | 'INVALID_CONNECTION'
@@ -114,7 +148,8 @@ export type ErrorType =
   | 'MISSING_PHASE'
   | 'WIRE_OVERSIZED_PROTECTION'
   | 'MISSING_RCD'
-  | 'OVERLOAD_RISK';
+  | 'OVERLOAD_RISK'
+  | 'WRONG_SECTION';
 
 export interface ElectricalError {
   type: ErrorType;
@@ -166,9 +201,31 @@ export interface ComponentData {
   phases?: PhaseState;
   threePhase?: ThreePhaseData;
   
+  // === PROPRIETĂȚI CRITICE PENTRU VALIDARE ===
+  // Tipul de curent necesar
+  currentType?: 'AC' | 'DC';
+  // Număr de faze necesare
+  phaseCount?: 1 | 2 | 3;
+  // Tensiune nominală
+  ratedVoltage?: number;
+  // Toleranță tensiune (%)
+  voltageTolerance?: number;
+  // Curent nominal
+  ratedCurrent?: number;
+  // Tipul sarcinii
+  loadType?: 'resistive' | 'inductive' | 'capacitive' | 'electronic';
+  // Este componentă trifazică
+  isThreePhase?: boolean;
+  // Tipul de circuit (pentru separare)
+  circuitType?: 'lighting' | 'sockets' | 'appliance' | 'hvac' | 'motor';
+  // Putere nominală (W)
+  ratedPower?: number;
+  // Factor de putere
+  powerFactor?: number;
+  // Randament (pentru motoare)
+  efficiency?: number;
+  
   // Protection device specific
-  ratedCurrent?: number; // In (A)
-  ratedVoltage?: number; // Un (V)
   breakingCapacity?: number; // kA
   tripCurve?: MCBType;
   rcdType?: RCDType;
@@ -177,6 +234,7 @@ export interface ComponentData {
   
   // Contactor/Relay specific
   coilVoltage?: number;
+  coilCurrentType?: 'AC' | 'DC';
   auxContacts?: { NO: number; NC: number };
   mainContacts?: number;
   isCoilEnergized?: boolean;

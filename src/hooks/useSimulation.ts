@@ -18,20 +18,21 @@ const MCB_TRIP_CURVES: Record<MCBType, { instant: number; thermal: number }> = {
   'Z': { instant: 4, thermal: 1.2 }, // Sensitive equipment
 };
 
-// Wire current carrying capacity (Amps) for Copper in air at 30°C
+// Wire current carrying capacity (Amps) for Copper in conduit at 30°C
+// Values from I7-2011 Tabelul 4.3 (conservative, în tub)
 const WIRE_CAPACITY: Record<number, number> = {
-  0.5: 8,
-  0.75: 12,
-  1: 15,
-  1.5: 18,
-  2.5: 25,
-  4: 32,
-  6: 40,
-  10: 55,
-  16: 70,
-  25: 95,
-  35: 115,
-  50: 140,
+  0.5: 8,    // Signal only
+  0.75: 10,  // Signal only
+  1: 13,     // Control circuits
+  1.5: 13.5, // Iluminat (minim conform I7-2011 Art. 4.2.1)
+  2.5: 18,   // Prize (minim conform I7-2011 Art. 4.2.2)
+  4: 24,     // Aparate mari
+  6: 31,     // Cuptoare
+  10: 42,    // Distribuție
+  16: 54,    // Branșament
+  25: 73,    // Industrial
+  35: 89,    // Industrial
+  50: 108,   // Industrial
 };
 
 // Motor full load current estimation (400V 3-phase, cosφ=0.85, η=0.9)
@@ -73,6 +74,275 @@ export const useSimulation = () => {
 
   const onConnect = useCallback(
     (params: Connection) => {
+      // === VALIDARE CONEXIUNI CRITICE - CONFORM I7-2011, PE 116-94 ===
+      
+      const sourceNode = nodes.find(n => n.id === params.source);
+      const targetNode = nodes.find(n => n.id === params.target);
+      
+      if (!sourceNode || !targetNode) {
+        return; // Nu putem valida fără ambele noduri
+      }
+      
+      // Helper function pentru adăugarea erorilor
+      const addErrorToNode = (nodeId: string, error: ElectricalError) => {
+        const node = nodes.find(n => n.id === nodeId);
+        if (node) {
+          updateNodeData(nodeId, {
+            errors: [...(node.data.errors || []), error]
+          });
+        }
+      };
+      
+      // 1. VERIFICĂ COMPATIBILITATEA AC/DC
+      const sourceIsAC = ['ac-source', 'ac-source-1ph', 'generator', 'transformer'].includes(sourceNode.data.type);
+      const sourceIsDC = ['dc-source', 'battery'].includes(sourceNode.data.type);
+      const targetIsACLoad = ['motor', 'contactor', 'lamp', 'heater', 'fan', 'pump'].includes(targetNode.data.type);
+      const targetIsDCLoad = ['dc-source', 'battery', 'solenoid'].includes(targetNode.data.type);
+      
+      // Blochează AC → DC Load fără redresor
+      if (sourceIsAC && targetIsDCLoad) {
+        addErrorToNode(targetNode.id, {
+          type: 'INVALID_CONNECTION',
+          message: 'Conexiune AC → DC fără redresor',
+          severity: 'CRITICAL',
+          component: targetNode.data.label,
+          timestamp: Date.now(),
+          details: 'Curent alternativ (AC) nu poate fi conectat direct la o sarcină de curent continuu (DC)',
+          solutions: [
+            'Adăugați un redresor (AC → DC) între sursă și sarcină',
+            'Folosiți o sursă DC în loc de AC',
+            'Verificați tipul de curent al sarcinii'
+          ]
+        });
+        return;
+      }
+      
+      // Blochează DC → AC Load fără invertor
+      if (sourceIsDC && targetIsACLoad) {
+        addErrorToNode(targetNode.id, {
+          type: 'INVALID_CONNECTION',
+          message: 'Conexiune DC → AC fără invertor',
+          severity: 'CRITICAL',
+          component: targetNode.data.label,
+          timestamp: Date.now(),
+          details: 'Curent continuu (DC) nu poate fi conectat direct la o sarcină de curent alternativ (AC)',
+          solutions: [
+            'Adăugați un invertor (DC → AC) între sursă și sarcină',
+            'Folosiți o sursă AC în loc de DC',
+            'Verificați tipul de curent al sarcinii'
+          ]
+        });
+        return;
+      }
+      
+      // 2. VERIFICĂ NR DE FAZE
+      const sourceIsThreePhase = sourceNode.data.isThreePhase || sourceNode.data.type === 'ac-source';
+      const targetIsThreePhase = targetNode.data.isThreePhase || targetNode.data.type === 'motor';
+      const targetIsSinglePhase = ['lamp', 'socket', 'lighting-point', 'heater', 'fan'].includes(targetNode.data.type);
+      
+      // Blochează 3 faze → sarcină monofazată direct
+      if (sourceIsThreePhase && targetIsSinglePhase && !params.sourceHandle?.includes('N')) {
+        addErrorToNode(targetNode.id, {
+          type: 'PHASE_MISMATCH',
+          message: 'Conexiune 3 faze la sarcină monofazată',
+          severity: 'CRITICAL',
+          component: targetNode.data.label,
+          timestamp: Date.now(),
+          details: 'Nu poți conecta 3 faze direct la o sarcină monofazată - aceasta va cauza scurtcircuit între faze (400V)',
+          solutions: [
+            'Folosește un singur L (L1, L2 sau L3) + N pentru sarcini monofazate',
+            'Conectează prin intermediul unui transformator trifazat/monofazat',
+            'Verifică tensiunea nominală a sarcinii'
+          ]
+        });
+        return;
+      }
+      
+      // Blochează 1 fază → sarcină trifazică
+      if (!sourceIsThreePhase && targetIsThreePhase) {
+        addErrorToNode(targetNode.id, {
+          type: 'PHASE_LOSS',
+          message: 'Alimentare monofazată la sarcină trifazică',
+          severity: 'CRITICAL',
+          component: targetNode.data.label,
+          timestamp: Date.now(),
+          details: 'Sarcina trifazică necesită alimentare trifazică (L1+L2+L3). Alimentarea monofazată va distruge echipamentul.',
+          solutions: [
+            'Folosește o sursă trifazată',
+            'Conectează L1, L2 și L3 de la sursă',
+            'Verifică toate conexiunile de faze'
+          ]
+        });
+        return;
+      }
+      
+      // 3. VERIFICĂ TENSIUNI COMPATIBILE
+      const sourceVoltage = sourceNode.data.ratedVoltage || sourceNode.data.value || (sourceNode.data.type === 'ac-source' ? 400 : sourceNode.data.type === 'ac-source-1ph' ? 230 : 24);
+      const targetVoltage = targetNode.data.ratedVoltage || targetNode.data.value || targetNode.data.coilVoltage || 230;
+      const tolerance = targetNode.data.voltageTolerance || 0.1; // 10% default
+      
+      // Permite transformatoarele să convertească tensiuni
+      if (sourceNode.data.type !== 'transformer' && targetNode.data.type !== 'transformer') {
+        if (sourceVoltage && targetVoltage && Math.abs(sourceVoltage - targetVoltage) > (targetVoltage * tolerance)) {
+          addErrorToNode(targetNode.id, {
+            type: 'OVER_VOLTAGE',
+            message: `Tensiune incompatibilă: ${sourceVoltage}V → ${targetVoltage}V`,
+            severity: 'CRITICAL',
+            component: targetNode.data.label,
+            timestamp: Date.now(),
+            details: `Diferența de tensiune (${Math.abs(sourceVoltage - targetVoltage)}V) depășește toleranța de ${tolerance * 100}%`,
+            solutions: [
+              'Folosește un transformator pentru conversia tensiunii',
+              'Verifică tensiunea nominală a sarcinii',
+              'Alege o sursă cu tensiune compatibilă'
+            ]
+          });
+        }
+      }
+      
+      // 4. VERIFICĂ COMPATIBILITATE PE (PROTECȚIE)
+      const handleType = params.sourceHandle || params.targetHandle || '';
+      
+      // PE se conectează DOAR la PE sau carcase
+      if (handleType.includes('PE')) {
+        const peAllowedTargets = ['ground', 'ground-bar', 'electrical-panel', 'socket', 'motor', 'junction-box'];
+        if (!peAllowedTargets.includes(targetNode.data.type) && !targetNode.data.type.includes('bar')) {
+          addErrorToNode(targetNode.id, {
+            type: 'INVALID_CONNECTION',
+            message: 'Conexiune PE incorectă',
+            severity: 'CRITICAL',
+            component: targetNode.data.label,
+            timestamp: Date.now(),
+            details: 'Conductorul PE (împământare) se conectează DOAR la bara de împământare sau carcasele metalice ale echipamentelor',
+            solutions: [
+              'Conectează PE la bara de împământare',
+              'Conectează PE la borna PE a prizei/motorului',
+              'NU conecta PE la bornele de fază sau neutru'
+            ]
+          });
+          return;
+        }
+      }
+      
+      // 5. VERIFICĂ SECȚIUNE CONDUCTOR VS CURENT - Conform I7-2011 Art. 4.2
+      const targetCurrent = targetNode.data.ratedCurrent || targetNode.data.motorCurrent || 0;
+      const proposedSection = 1.5; // Default la creare
+      
+      // Validare conform I7-2011 Art. 4.2.1 și 4.2.2
+      const circuitType = targetNode.data.circuitType;
+      const minSectionForCircuit = circuitType === 'lighting' ? 1.5 : circuitType === 'sockets' ? 2.5 : 1.5;
+      
+      if (proposedSection < minSectionForCircuit) {
+        addErrorToNode(targetNode.id, {
+          type: 'WRONG_SECTION',
+          message: `Secțiune insuficientă pentru circuit ${circuitType}`,
+          severity: 'CRITICAL',
+          component: targetNode.data.label,
+          timestamp: Date.now(),
+          details: `Conform I7-2011 Art. 4.2, circuitul de ${circuitType} necesită minim ${minSectionForCircuit}mm². Secțiunea curentă: ${proposedSection}mm².`,
+          solutions: [
+            `Folosește conductor de minim ${minSectionForCircuit}mm² pentru acest circuit`,
+            'Verifică I7-2011 Tabelul 4.3 pentru dimensionare corectă',
+            'Pentru iluminat: minim 1.5mm² (10A)',
+            'Pentru prize: minim 2.5mm² (16A)'
+          ]
+        });
+      }
+      
+      // Validare curent vs secțiune
+      if (targetCurrent > 13.5 && proposedSection < 2.5) {
+        addErrorToNode(targetNode.id, {
+          type: 'WRONG_SECTION',
+          message: `Secțiune conductor insuficientă pentru ${targetCurrent}A`,
+          severity: 'WARNING',
+          component: targetNode.data.label,
+          timestamp: Date.now(),
+          details: `Curentul de ${targetCurrent}A necesită conductor de minim 2.5mm² conform I7-2011. Conductorul de 1.5mm² suportă maxim 13.5A.`,
+          solutions: [
+            'Folosește conductor de 2.5mm² pentru curenți > 13.5A',
+            'Folosește conductor de 4mm² pentru curenți > 18A',
+            'Verifică I7-2011 Tabelul 4.3 pentru dimensionare corectă'
+          ]
+        });
+      }
+      
+      // 6. VERIFICĂ TIPUL DE CIRCUIT (SEPARARE ILUMINAT/PRIZE)
+      const sourceCircuitType = sourceNode.data.circuitType;
+      const targetCircuitType = targetNode.data.circuitType;
+      
+      if (sourceCircuitType === 'lighting' && targetCircuitType === 'sockets') {
+        addErrorToNode(targetNode.id, {
+          type: 'INVALID_CONNECTION',
+          message: 'Circuit iluminat amestecat cu circuit prize',
+          severity: 'WARNING',
+          component: targetNode.data.label,
+          timestamp: Date.now(),
+          details: 'Conform I7-2011 Art. 4.3.3, circuitul de iluminat și cel de prize trebuie să fie SEPARATE',
+          solutions: [
+            'Creează circuit separat pentru iluminat (1.5mm², 10A)',
+            'Creează circuit separat pentru prize (2.5mm², 16A)',
+            'Folosește MCB-uri separate în tablou'
+          ]
+        });
+      }
+      
+      // 7. VERIFICĂ CONEXIUNI SARCINĂ → SARCINĂ (SERIE)
+      const sourceIsLoad = ['lamp', 'motor', 'heater', 'fan', 'pump', 'socket', 'buzzer'].includes(sourceNode.data.type);
+      const targetIsLoad = ['lamp', 'motor', 'heater', 'fan', 'pump', 'socket', 'buzzer'].includes(targetNode.data.type);
+      
+      if (sourceIsLoad && targetIsLoad) {
+        addErrorToNode(targetNode.id, {
+          type: 'INVALID_CONNECTION',
+          message: 'Conexiune sarcină → sarcină (serie)',
+          severity: 'WARNING',
+          component: targetNode.data.label,
+          timestamp: Date.now(),
+          details: 'Conectezi două sarcini în SERIE. În instalațiile electrice, sarcinile se conectează în PARALEL la sursă, nu în serie între ele.',
+          solutions: [
+            'Conectează fiecare sarcină direct la sursă (paralel)',
+            'Folosește o cutie de derivație pentru distribuție',
+            'Verifică schema electrică'
+          ]
+        });
+      }
+      
+      // 8. VERIFICĂ RCD → SARCINI SPECIFICE
+      const sourceIsRCD = ['rcd', 'rccb', 'rcbo'].includes(sourceNode.data.type);
+      const rcdSensitivity = sourceNode.data.sensitivity || 30;
+      
+      if (sourceIsRCD && targetNode.data.type === 'vfd') {
+        addErrorToNode(targetNode.id, {
+          type: 'INVALID_CONNECTION',
+          message: 'RCD tip AC pentru VFD',
+          severity: 'WARNING',
+          component: targetNode.data.label,
+          timestamp: Date.now(),
+          details: 'VFD-urile generează armonici și curenți de scurgere în DC. Un RCD tip AC poate declanșa fals.',
+          solutions: [
+            'Folosește RCD tip A sau B pentru VFD-uri',
+            'Verifică specificațiile VFD pentru tipul de RCD recomandat',
+            'Consideră utilizarea unui RCD cu imunitate la armonici'
+          ]
+        });
+      }
+      
+      if (sourceIsRCD && rcdSensitivity > 30 && ['socket', 'lighting-point'].includes(targetNode.data.type)) {
+        addErrorToNode(targetNode.id, {
+          type: 'INVALID_CONNECTION',
+          message: `RCD ${rcdSensitivity}mA pentru ${targetNode.data.type}`,
+          severity: 'WARNING',
+          component: targetNode.data.label,
+          timestamp: Date.now(),
+          details: `Pentru prize și iluminat, RCD trebuie să fie de maxim 30mA conform I7-2011 Art. 4.4. RCD de ${rcdSensitivity}mA este doar pentru protecție contra incendiilor.`,
+          solutions: [
+            'Folosește RCD de 30mA pentru protecția persoanelor',
+            'RCD de 100mA/300mA se folosește doar ca protecție backup contra incendiilor',
+            'Verifică I7-2011 Art. 4.4 pentru cerințele RCD'
+          ]
+        });
+      }
+      
+      // === CREATE CONNECTION ===
       const defaultWireData: WireData = {
         type: 'L1',
         section: 1.5,
@@ -80,10 +350,13 @@ export const useSimulation = () => {
         current: 0,
         length: 10,
         ambientTemperature: 30,
+        errorType: undefined,
+        isHighlighted: false,
+        errorMessage: undefined,
       };
       setEdges((eds) => addEdge({ ...params, data: defaultWireData, type: 'wire' }, eds));
     },
-    [setEdges]
+    [nodes, setNodes]
   );
 
   const updateNodeData = useCallback((id: string, data: Partial<ComponentData>) => {
@@ -111,7 +384,7 @@ export const useSimulation = () => {
   const deleteNode = useCallback((id: string) => {
     setNodes((nds) => nds.filter((node) => node.id !== id));
     setEdges((eds) => eds.filter((edge) => edge.source !== id && edge.target !== id));
-    // Clean up timer/thermal state
+    // Cleanup timer/thermal state to prevent memory leak
     delete timerStates.current[id];
     delete thermalStates.current[id];
   }, [setNodes, setEdges]);
@@ -483,7 +756,7 @@ export const useSimulation = () => {
     }
   };
 
-  // Motor Current Calculation
+  // Motor Current Calculation - CORECTAT pentru conexiunea Stea/Triunghi
   const calculateMotorCurrent = (
     motorData: ComponentData,
     isPowered: boolean,
@@ -494,10 +767,16 @@ export const useSimulation = () => {
     }
     
     const flc = motorData.motorCurrent || MOTOR_FLC_CURRENT[motorData.motorPower || 3] || 7;
+    const connectionType = motorData.motorConnection || 'DELTA';
     
-    // Simplified: assume motor is running at FLC after start
-    // In reality, would model acceleration
-    return flc;
+    // La conexiunea STEA: I_line = I_phase
+    // La conexiunea TRIUNGHI: I_line = √3 × I_phase
+    if (connectionType === 'STAR') {
+      return flc; // I_line = I_phase
+    } else {
+      // DELTA: I_line = √3 × I_phase ≈ 1.732 × I_phase
+      return flc * Math.sqrt(3);
+    }
   };
 
   // Wire Temperature Calculation
@@ -589,6 +868,24 @@ export const useSimulation = () => {
             if (!sourceNode || !targetNode || !wireData) return;
 
             const wireType = wireData.type;
+            
+            // === NOU: Validare compatibilitate handle-uri ===
+            const sourceHandle = edge.sourceHandle || '';
+            const targetHandle = edge.targetHandle || '';
+            
+            // Extrage tipul din handle (ex: "L1-out" → "L1", "N-in" → "N")
+            const sourceType = sourceHandle.split('-')[0] || wireType;
+            const targetType = targetHandle.split('-')[0] || wireType;
+            
+            // Blochează propagarea dacă handle-urile sunt incompatibile
+            const isSourcePhase = ['L1', 'L2', 'L3'].includes(sourceType);
+            const isTargetPhase = ['L1', 'L2', 'L3'].includes(targetType);
+            
+            if (sourceType !== targetType && !(isSourcePhase && isTargetPhase)) {
+              // Ex: L1-out → N-in este invalid, dar L1-out → L2-in este valid
+              return;
+            }
+            
             let canPassPhase = false;
             let sourcePhases = sourceNode.data.phases || { L1: false, L2: false, L3: false, N: false, PE: false };
 
@@ -685,6 +982,7 @@ export const useSimulation = () => {
           if (node.data.type === 'contactor' || node.data.type === 'motor-starter') {
             // Check if coil terminals are powered (simplified: check if any phase present at coil)
             const coilPowered = node.data.phases?.L1 || node.data.phases?.N;
+            // IMPORTANT: Set explicit false when not powered, not just undefined
             node.data.isCoilEnergized = coilPowered === true;
           }
         });
@@ -770,6 +1068,19 @@ export const useSimulation = () => {
           wireData.temperature = temp;
           wireData.isOverheating = temp > 70; // Warning above 70°C
 
+          // === NOU: Validare secțiune conductor vs curent ===
+          const capacity = WIRE_CAPACITY[wireData.section] || 25;
+          if (current > capacity) {
+            wireData.errorType = 'OVERLOAD';
+            wireData.isHighlighted = true;
+            wireData.errorMessage = `Suprasarcină: ${current.toFixed(1)}A > ${capacity}A (secțiune ${wireData.section}mm²)`;
+          } else if (wireData.errorType === 'OVERLOAD') {
+            // Clear error if no longer overloaded
+            wireData.errorType = undefined;
+            wireData.isHighlighted = false;
+            wireData.errorMessage = undefined;
+          }
+
           // Voltage drop calculation
           const resistivity = wireData.material === 'Copper' ? 0.0175 : 0.028;
           const length = wireData.length || 10;
@@ -801,21 +1112,41 @@ export const useSimulation = () => {
             }
           }
 
-          // RCD/RCBO Protection
+          // RCD/RCBO Protection - FIZICĂ REALĂ: Detectează diferența dintre I_fază și I_neutru
           if (['rcd', 'rccb', 'rcbo'].includes(node.data.type)) {
             const sensitivity = node.data.sensitivity || 30; // mA
             
-            // Simulate leakage detection (difference between L and N current)
-            // In real simulation, would calculate actual differential
-            const hasLeakage = node.data.phases?.PE === true; // Simplified: PE powered = leakage
+            // RCD detectează CURENT DIFERENȚIAL (diferența dintre faze și neutru)
+            // Aceasta este FIZICA REALĂ a funcționării RCD
+            // IMPORTANT: Trebuie să calculăm curentul care INTRĂ și iese din RCD
             
-            if (hasLeakage) {
+            const incomingPhaseEdges = nextEdges.filter(e => 
+              e.target === node.id && // Intră în RCD
+              (e.data?.type === 'L1' || e.data?.type === 'L2' || e.data?.type === 'L3')
+            );
+            const outgoingNeutralEdges = nextEdges.filter(e => 
+              e.source === node.id && // Iese din RCD
+              e.data?.type === 'N'
+            );
+            
+            // Suma curenților pe faze (intrare)
+            const incomingPhaseCurrent = incomingPhaseEdges.reduce((sum, e) => sum + Math.abs(e.data?.current || 0), 0);
+            // Suma curenților pe neutru (ieșire)
+            const outgoingNeutralCurrent = outgoingNeutralEdges.reduce((sum, e) => sum + Math.abs(e.data?.current || 0), 0);
+            
+            // Curent diferențial (scurgere la masă)
+            // Formula: |I_faze - I_neutru|
+            const differentialCurrent = Math.abs(incomingPhaseCurrent - outgoingNeutralCurrent) * 1000; // mA
+            
+            // RCD declanșează când curentul diferențial depășește sensibilitatea
+            if (differentialCurrent > sensitivity) {
               node.data.isTripped = true;
               errors.push({
                 type: 'LEAKAGE',
-                message: `RCD Trip: Earth leakage detected (>${sensitivity}mA)`,
+                message: `RCD Trip: Curent diferențial ${differentialCurrent.toFixed(1)}mA > ${sensitivity}mA`,
                 severity: 'CRITICAL',
                 component: node.data.label,
+                details: `Curent intrare (faze): ${incomingPhaseCurrent.toFixed(2)}A, Curent ieșire (neutru): ${outgoingNeutralCurrent.toFixed(2)}A`,
                 timestamp: Date.now(),
               });
             }

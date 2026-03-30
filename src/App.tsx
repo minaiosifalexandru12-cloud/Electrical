@@ -7,8 +7,9 @@ import SettingsModal from './components/SettingsModal';
 import TheoryPanel from './components/TheoryPanel';
 import { useSimulation } from './hooks/useSimulation';
 import { ThemeProvider } from './contexts/ThemeContext';
-import { ShieldAlert, Settings, BookOpen } from 'lucide-react';
+import { ShieldAlert, Settings, BookOpen, Download, FileJson } from 'lucide-react';
 import { ComponentData, WireData } from './types/electrical';
+import { exportSchema, generateComplianceReport, printReport } from './lib/schemaExport';
 
 const AppContent = () => {
   const [selectedNode, setSelectedNode] = useState<Node<ComponentData> | null>(null);
@@ -87,6 +88,15 @@ const AppContent = () => {
     }
   }, [globalErrors, nodes, reactFlowInstance, highlightedErrorNode]);
 
+  const handleExportSchema = useCallback(() => {
+    exportSchema(nodes, edges, 'Schema_Electrica');
+  }, [nodes, edges]);
+
+  const handlePrintReport = useCallback(() => {
+    const report = generateComplianceReport(nodes, edges, globalErrors);
+    printReport(report);
+  }, [nodes, edges, globalErrors]);
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-bg-primary text-text-primary">
       <Sidebar />
@@ -111,11 +121,29 @@ const AppContent = () => {
             </button>
           )}
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             <div className="flex items-center gap-2 rounded-lg bg-bg-secondary px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-text-muted">
               <span className="h-1.5 w-1.5 rounded-full bg-accent-blue shadow-[0_0_8px_rgba(59,130,246,0.5)]" />
               Project: Advanced Power Grid
             </div>
+
+            {/* Export Schema Button */}
+            <button
+              onClick={handleExportSchema}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-border-secondary bg-bg-secondary text-text-muted hover:border-accent-blue hover:text-accent-blue transition-all"
+              title="Exportă Schema (JSON)"
+            >
+              <Download size={18} />
+            </button>
+
+            {/* Print Report Button */}
+            <button
+              onClick={handlePrintReport}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-border-secondary bg-bg-secondary text-text-muted hover:border-accent-blue hover:text-accent-blue transition-all"
+              title="Raport Conformitate (PDF)"
+            >
+              <FileJson size={18} />
+            </button>
 
             {/* Theory Button */}
             <button

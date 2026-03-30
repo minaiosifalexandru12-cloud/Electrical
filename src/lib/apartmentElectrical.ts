@@ -30,6 +30,48 @@ export const validateElectricalInstallation = (
 ): ElectricalError[] => {
   const errors: ElectricalError[] = [];
 
+  // === CRITICAL: Check for multiple power sources connected together ===
+  const powerSources = nodes.filter((n: any) => 
+    ['ac-source', 'ac-source-1ph', 'dc-source', 'generator', 'battery'].includes(n.type)
+  );
+
+  if (powerSources.length > 1) {
+    // Check if any power sources are connected to each other
+    for (let i = 0; i < powerSources.length; i++) {
+      for (let j = i + 1; j < powerSources.length; j++) {
+        const source1 = powerSources[i];
+        const source2 = powerSources[j];
+        
+        // Check if they share a common connection path
+        const source1Outputs = edges.filter((e: any) => 
+          e.source === source1.id || e.target === source1.id
+        );
+        
+        const connectedToSource2 = source1Outputs.some((edge: any) => {
+          const otherEnd = edge.source === source1.id ? edge.target : edge.source;
+          return otherEnd === source2.id;
+        });
+
+        if (connectedToSource2) {
+          errors.push({
+            type: 'SHORT_CIRCUIT',
+            message: 'Scurtcircuit critic: Două surse de alimentare conectate direct!',
+            severity: 'CRITICAL',
+            timestamp: Date.now(),
+            component: source1.data.label,
+            details: `Sursa "${source1.data.label}" este conectată direct la "${source2.data.label}". Acest lucru cauzează curent de scurtcircuit extrem de mare!`,
+            solutions: [
+              'Deconectați IMEDIAT o sursă!',
+              'Folosiți un comutator de transfer (ATS) pentru comutare între surse',
+              'Nu conectați niciodată două surse în paralel fără sincronizare',
+              'Riscuri: incendiu, explozie, deteriorare echipamente'
+            ]
+          });
+        }
+      }
+    }
+  }
+
   // Check each node for connection issues
   nodes.forEach((node: any) => {
     const nodeEdges = edges.filter((e: any) => 
