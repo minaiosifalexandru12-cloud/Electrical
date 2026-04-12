@@ -7,9 +7,10 @@ import SettingsModal from './components/SettingsModal';
 import TheoryPanel from './components/TheoryPanel';
 import { useSimulation } from './hooks/useSimulation';
 import { ThemeProvider } from './contexts/ThemeContext';
-import { ShieldAlert, Settings, BookOpen, Download, FileJson } from 'lucide-react';
+import { ShieldAlert, Settings, BookOpen, Download, FileJson, FileText, Database } from 'lucide-react';
 import { ComponentData, WireData } from './types/electrical';
-import { exportSchema, generateComplianceReport, printReport } from './lib/schemaExport';
+import { exportSchema, generateComplianceReport, printReport, exportI7ComplianceReport } from './lib/schemaExport';
+import { testSchemas, loadSchema as loadTestSchema } from './testSchemas';
 
 const AppContent = () => {
   const [selectedNode, setSelectedNode] = useState<Node<ComponentData> | null>(null);
@@ -18,6 +19,7 @@ const AppContent = () => {
   const [showErrorPanel, setShowErrorPanel] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isTheoryOpen, setIsTheoryOpen] = useState(false);
+  const [showSchemaMenu, setShowSchemaMenu] = useState(false);
   const reactFlowInstance = useReactFlow();
 
   const {
@@ -34,7 +36,9 @@ const AppContent = () => {
     deleteNode,
     deleteEdge,
     resetSimulation,
-    globalErrors
+    globalErrors,
+    setNodes,
+    setEdges
   } = useSimulation();
 
   const onDragOver = useCallback((event: React.DragEvent) => {
@@ -88,6 +92,10 @@ const AppContent = () => {
     }
   }, [globalErrors, nodes, reactFlowInstance, highlightedErrorNode]);
 
+  const handleI7Report = useCallback(() => {
+    exportI7ComplianceReport(nodes, edges);
+  }, [nodes, edges]);
+
   const handleExportSchema = useCallback(() => {
     exportSchema(nodes, edges, 'Schema_Electrica');
   }, [nodes, edges]);
@@ -96,6 +104,19 @@ const AppContent = () => {
     const report = generateComplianceReport(nodes, edges, globalErrors);
     printReport(report);
   }, [nodes, edges, globalErrors]);
+
+  const handleLoadTestSchema = useCallback((schemaKey: string) => {
+    const schema = testSchemas[schemaKey as keyof typeof testSchemas];
+    if (schema) {
+      // Reset simulation first
+      resetSimulation();
+      // Load the test schema
+      setTimeout(() => {
+        loadTestSchema(schema, setNodes, setEdges);
+        setShowSchemaMenu(false);
+      }, 100);
+    }
+  }, [resetSimulation, setNodes, setEdges]);
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-bg-primary text-text-primary">
@@ -127,6 +148,63 @@ const AppContent = () => {
               Project: Advanced Power Grid
             </div>
 
+            {/* Test Schema Button */}
+            <div className="relative">
+              <button
+                onClick={() => setShowSchemaMenu(!showSchemaMenu)}
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-border-secondary bg-bg-secondary text-text-muted hover:border-accent-green hover:text-accent-green transition-all"
+                title="Încarcă Schema Test"
+              >
+                <Database size={18} />
+              </button>
+
+              {/* Schema Menu */}
+              {showSchemaMenu && (
+                <div className="absolute right-0 top-full mt-2 w-64 rounded-lg border border-border-secondary bg-bg-secondary shadow-xl z-50">
+                  <div className="p-2 border-b border-border-secondary">
+                    <p className="text-[10px] font-bold uppercase text-text-primary">Test Schemas</p>
+                  </div>
+                  <div className="max-h-80 overflow-y-auto">
+                    <button
+                      onClick={() => handleLoadTestSchema('basicMotorCircuit')}
+                      className="w-full px-4 py-2.5 text-left text-[11px] text-text-secondary hover:bg-bg-tertiary transition-all border-b border-border-secondary/50"
+                    >
+                      <div className="font-bold text-text-primary">Basic Motor Circuit</div>
+                      <div className="text-[9px] text-text-muted mt-0.5">MCB + Contactor + Thermal + Motor</div>
+                    </button>
+                    <button
+                      onClick={() => handleLoadTestSchema('rcdProtection')}
+                      className="w-full px-4 py-2.5 text-left text-[11px] text-text-secondary hover:bg-bg-tertiary transition-all border-b border-border-secondary/50"
+                    >
+                      <div className="font-bold text-text-primary">RCD Protection</div>
+                      <div className="text-[9px] text-text-muted mt-0.5">RCD + RCBO + Fuse + Socket</div>
+                    </button>
+                    <button
+                      onClick={() => handleLoadTestSchema('timerControl')}
+                      className="w-full px-4 py-2.5 text-left text-[11px] text-text-secondary hover:bg-bg-tertiary transition-all border-b border-border-secondary/50"
+                    >
+                      <div className="font-bold text-text-primary">Timer Control</div>
+                      <div className="text-[9px] text-text-muted mt-0.5">On-Delay Timer + Contactor + Lamp</div>
+                    </button>
+                    <button
+                      onClick={() => handleLoadTestSchema('errorCircuit')}
+                      className="w-full px-4 py-2.5 text-left text-[11px] text-text-secondary hover:bg-bg-tertiary transition-all border-b border-border-secondary/50"
+                    >
+                      <div className="font-bold text-text-primary">Error Circuit</div>
+                      <div className="text-[9px] text-text-muted mt-0.5">Tripped MCB + Blown Fuse + Errors</div>
+                    </button>
+                    <button
+                      onClick={() => handleLoadTestSchema('vfdControl')}
+                      className="w-full px-4 py-2.5 text-left text-[11px] text-text-secondary hover:bg-bg-tertiary transition-all"
+                    >
+                      <div className="font-bold text-text-primary">VFD Speed Control</div>
+                      <div className="text-[9px] text-text-muted mt-0.5">VFD + Motor + Meters</div>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Export Schema Button */}
             <button
               onClick={handleExportSchema}
@@ -143,6 +221,15 @@ const AppContent = () => {
               title="Raport Conformitate (PDF)"
             >
               <FileJson size={18} />
+            </button>
+
+            {/* I7-2011 Compliance Report Button */}
+            <button
+              onClick={handleI7Report}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-border-secondary bg-bg-secondary text-text-muted hover:border-accent-green hover:text-accent-green transition-all"
+              title="Raport Conformitate I7-2011"
+            >
+              <FileText size={18} />
             </button>
 
             {/* Theory Button */}

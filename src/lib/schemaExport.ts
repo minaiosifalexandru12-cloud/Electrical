@@ -6,6 +6,7 @@
 
 import { Node, Edge } from '@xyflow/react';
 import { ComponentData, WireData, ElectricalError } from '../types/electrical';
+import { generateI7Report } from './i7ComplianceEngine';
 
 export interface SchemaData {
   version: string;
@@ -278,3 +279,89 @@ export const printReport = (report: ReturnType<typeof generateComplianceReport>)
   printWindow.document.close();
   printWindow.print();
 };
+
+// ============================================================
+// I7-2011 COMPLIANCE REPORT EXPORT
+// ============================================================
+
+export function exportI7ComplianceReport(nodes: Node[], edges: Edge[]) {
+  const report = generateI7Report(nodes, edges);
+  
+  const reportText = `
+================================================================================
+                    RAPORT DE CONFORMITATE I7-2011
+================================================================================
+
+Data: ${report.date}
+Proiect: ${report.project}
+
+--------------------------------------------------------------------------------
+1. EVALUARE RISC (Conform Anexa 6.9 I7-2011)
+--------------------------------------------------------------------------------
+
+   Risc R1 (Pierderi de vieți omenești):
+   ┌─────────────────────────────────────────────────────────┐
+   │ Valoare calculată: ${report.risk.R1.toExponential(3).padEnd(15)} │
+   │ Limită acceptabilă: ${report.risk.RT.toExponential(3).padEnd(15)} │
+   │ Stare: ${(report.risk.R1 <= report.risk.RT ? '✓ CONFORM' : '✗ NECONFORM').padEnd(15)} │
+   └─────────────────────────────────────────────────────────┘
+
+   Risc R4 (Pierderi economice):
+   ┌─────────────────────────────────────────────────────────┐
+   │ Valoare calculată: ${report.risk.R4.toExponential(3).padEnd(15)} │
+   │ Limită acceptabilă: ${report.risk.RT.toExponential(3).padEnd(15)} │
+   │ Stare: ${(report.risk.R4 <= report.risk.RT ? '✓ CONFORM' : '✗ NECONFORM').padEnd(15)} │
+   └─────────────────────────────────────────────────────────┘
+
+   Contribuții componente:
+   • RB (Cădere trăsnet pe structură): ${report.risk.components.RB_pct.toFixed(2)}%
+   • RV (Cădere trăsnet pe linii racordate): ${report.risk.components.RV_pct.toFixed(2)}%
+
+--------------------------------------------------------------------------------
+2. PRIZĂ DE PĂMÂNT (Conform Anexa 8.2 I7-2011)
+--------------------------------------------------------------------------------
+
+   Metodă calcul: ${report.grounding.method}
+   Rezistență calculată (Rg): ${report.grounding.Rg.toFixed(3)} Ω
+   Rezistență maximă admisă: ${report.grounding.maxAllowed} Ω
+   Stare: ${report.grounding.compliant ? '✓ CONFORM (Rg ≤ 1Ω)' : '✗ NECONFORM (Rg > 1Ω)'}
+
+--------------------------------------------------------------------------------
+3. VALIDĂRI TEHNICE (Conform I7-2011 Art. 5.2, Cap. 8)
+--------------------------------------------------------------------------------
+
+${report.validations.map((v: any) => `   [${v.status}] ${v.rule}${v.details ? '\n            → ' + v.details : ''}`).join('\n\n')}
+
+--------------------------------------------------------------------------------
+4. RECOMANDĂRI
+--------------------------------------------------------------------------------
+
+${report.recommendations.map((r, i) => `   ${i + 1}. ${r}`).join('\n')}
+
+--------------------------------------------------------------------------------
+5. SEMNĂTURI
+--------------------------------------------------------------------------------
+
+   Proiectant: _________________________________    Data: _______________
+
+   Verificator: _______________________________    Data: _______________
+
+   Avizat ANRE: _______________________________    Data: _______________
+
+================================================================================
+Notă: Acest raport este generat automat și nu înlocuiește verificarea 
+      manuală de către un electrician autorizat ANRE.
+================================================================================
+  `.trim();
+
+  const blob = new Blob([reportText], { type: 'text/plain' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Raport_Conformitate_I7_${report.date.replace(/\./g, '-')}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+

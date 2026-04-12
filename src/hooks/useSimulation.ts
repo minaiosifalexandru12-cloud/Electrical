@@ -1284,6 +1284,8 @@ export const useSimulation = () => {
     resetSimulation,
     isMainSwitchOn,
     setIsMainSwitchOn,
-    globalErrors
+    globalErrors,
+    setNodes,
+    setEdges
   };
 };
